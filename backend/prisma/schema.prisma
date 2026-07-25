@@ -1,0 +1,614 @@
+# This is your Prisma schema file
+# Learn more: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// AUTHENTICATION & IDENTITY
+// ============================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  phone         String?   @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  avatar        String?
+  status        UserStatus @default(PENDING)
+  emailVerified Boolean   @default(false)
+  phoneVerified Boolean   @default(false)
+  lastLoginAt   DateTime?
+  failedAttempts Int      @default(0)
+  lockedUntil   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  sessions              Session[]
+  roles                 UserRole[]
+  auditLogs             AuditLog[]
+  loginHistory          LoginHistory[]
+  passwordResetTokens   PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  organizationMembers   OrganizationMember[]
+  ownedOrganizations    Organization[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  BLOCKED
+  REJECTED
+  DELETED
+}
+
+model Session {
+  id            String    @id @default(uuid())
+  userId        String
+  refreshToken  String    @unique
+  userAgent     String?
+  ipAddress     String?
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+  lastUsedAt    DateTime?
+
+  // Relations
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([refreshToken])
+  @@index([expiresAt])
+}
+
+model LoginHistory {
+  id            String    @id @default(uuid())
+  userId        String
+  email         String
+  ipAddress     String?
+  userAgent     String?
+  status        LoginStatus
+  failureReason String?
+  createdAt     DateTime  @default(now())
+
+  // Relations
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([email])
+  @@index([createdAt])
+}
+
+enum LoginStatus {
+  SUCCESS
+  FAILED
+  LOCKED_OUT
+}
+
+// ============================================
+// PASSWORD RESET
+// ============================================
+
+model PasswordResetToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+}
+
+// ============================================
+// EMAIL VERIFICATION
+// ============================================
+
+model EmailVerificationToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  email     String
+  expiresAt DateTime
+  verifiedAt DateTime?
+  createdAt DateTime @default(now())
+
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([email])
+}
+
+// ============================================
+// ROLES & PERMISSIONS
+// ============================================
+
+model Role {
+  id          String    @id @default(uuid())
+  name        String    @unique
+  description String?
+  isSystem    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@index([name])
+}
+
+model Permission {
+  id          String    @id @default(uuid())
+  name        String    @unique
+  module      String
+  action      String
+  description String?
+  createdAt   DateTime  @default(now())
+
+  // Relations
+  roles       RolePermission[]
+
+  @@index([name])
+  @@index([module])
+}
+
+model RolePermission {
+  id           String    @id @default(uuid())
+  roleId       String
+  permissionId String
+
+  // Relations
+  role         Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model UserRole {
+  id           String    @id @default(uuid())
+  userId       String
+  roleId       String
+  createdAt    DateTime  @default(now())
+
+  // Relations
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+// ============================================
+// AUDIT LOGS
+// ============================================
+
+model AuditLog {
+  id         String    @id @default(uuid())
+  userId     String?
+  action     String
+  resource   String
+  resourceId String?
+  oldValues  Json?
+  newValues  Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  // Relations
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([createdAt])
+}
+
+// ============================================
+// ORGANIZATIONS (MULTI-TENANT)
+// ============================================
+
+model Organization {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  type          OrganizationType
+  status        OrganizationStatus @default(PENDING_REVIEW)
+  description   String?
+  logo          String?
+  website       String?
+
+  // Contact Information
+  email         String?
+  phone         String?
+  address       String?
+  province      String?
+  city          String?
+  postalCode    String?
+
+  // Legal Information (for factories)
+  legalName     String?
+  nationalId    String?
+  economicCode  String?
+  registrationNumber String?
+
+  // Financial Information
+  bankName      String?
+  bankAccountNumber String?
+  bankCardNumber String?
+  bankShebaNumber String?
+
+  // Settings
+  settings      Json?
+
+  // Timestamps
+  approvedAt    DateTime?
+  approvedBy    String?
+  suspendedAt   DateTime?
+  suspendedBy   String?
+  suspendedReason String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  owner         User      @relation(fields: [ownerId], references: [id])
+  ownerId       String
+  members       OrganizationMember[]
+  branches      Branch[]
+  documents     OrganizationDocument[]
+  products      Product[]
+  orders        Order[]
+  invoices      Invoice[]
+
+  @@index([slug])
+  @@index([type])
+  @@index([status])
+  @@index([ownerId])
+  @@index([deletedAt])
+}
+
+enum OrganizationType {
+  FACTORY
+  STORE
+}
+
+enum OrganizationStatus {
+  PENDING_REVIEW
+  APPROVED
+  ACTIVE
+  REJECTED
+  SUSPENDED
+}
+
+model OrganizationMember {
+  id            String    @id @default(uuid())
+  userId        String
+  organizationId String
+  role          String    @default('MEMBER')
+  isOwner       Boolean   @default(false)
+  joinedAt      DateTime  @default(now())
+  invitedBy     String?
+
+  // Relations
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([userId])
+  @@index([organizationId])
+}
+
+model Branch {
+  id            String    @id @default(uuid())
+  organizationId String
+  name          String
+  code          String?
+  isHeadquarters Boolean   @default(false)
+  isWarehouse   Boolean   @default(false)
+  status        BranchStatus @default(ACTIVE)
+
+  // Contact Information
+  phone         String?
+  address       String?
+  province      String?
+  city          String?
+  postalCode    String?
+
+  // Manager
+  managerId     String?
+
+  // Settings
+  settings      Json?
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  manager       User?     @relation(fields: [managerId], references: [id], onDelete: SetNull)
+  inventory     ProductInventory[]
+
+  @@index([organizationId])
+  @@index([managerId])
+  @@index([deletedAt])
+}
+
+enum BranchStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+model OrganizationDocument {
+  id            String    @id @default(uuid())
+  organizationId String
+  type          DocumentType
+  name          String
+  fileUrl       String
+  mimeType      String?
+  fileSize      Int?
+  expiresAt     DateTime?
+  verifiedAt    DateTime?
+  verifiedBy    String?
+  status        DocumentStatus @default(PENDING)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([type])
+}
+
+enum DocumentType {
+  NATIONAL_ID
+  ECONOMIC_CODE
+  REGISTRATION_CERTIFICATE
+  BUSINESS_LICENSE
+  BANK_STATEMENT
+  TAX_CERTIFICATE
+  OTHER
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+// ============================================
+// CATALOG (CATEGORIES, BRANDS, UNITS)
+// ============================================
+
+model Category {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  description   String?
+  image         String?
+  parentId      String?
+  sortOrder     Int       @default(0)
+  status        CategoryStatus @default(ACTIVE)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Self-relation (nested categories)
+  parent        Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children      Category[] @relation("CategoryTree")
+
+  // Relations
+  products      Product[]
+
+  @@index([slug])
+  @@index([parentId])
+  @@index([sortOrder])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+enum CategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Brand {
+  id            String    @id @default(uuid())
+  name          String
+  slug          String    @unique
+  description   String?
+  logo          String?
+  website       String?
+  status        BrandStatus @default(ACTIVE)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  products      Product[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+enum BrandStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Unit {
+  id            String    @id @default(uuid())
+  name          String    @unique
+  symbol        String    @unique
+  description   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  products      Product[]
+
+  @@index([name])
+  @@index([symbol])
+}
+
+// ============================================
+// PRODUCTS
+// ============================================
+
+model Product {
+  id            String    @id @default(uuid())
+  organizationId String
+  categoryId    String?
+  brandId       String?
+  unitId        String?
+  name          String
+  slug          String
+  description   String?
+  sku           String?
+  barcode       String?
+  weight        Float?
+  width         Float?
+  height        Float?
+  depth         Float?
+  status        ProductStatus @default(DRAFT)
+  isActive      Boolean   @default(true)
+  isPublished   Boolean   @default(false)
+  publishedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category      Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  brand         Brand?       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  unit          Unit?        @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  variants      ProductVariant[]
+  images        ProductImage[]
+  prices        ProductPrice[]
+  inventory     ProductInventory[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@index([categoryId])
+  @@index([brandId])
+  @@index([sku])
+  @@index([barcode])
+  @@index([status])
+  @@index([isActive])
+  @@index([isPublished])
+  @@index([deletedAt])
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+model ProductVariant {
+  id            String    @id @default(uuid())
+  productId     String
+  name          String
+  sku           String?
+  barcode       String?
+  price         Float
+  compareAtPrice Float?
+  costPrice     Float?
+  stock         Int       @default(0)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([sku])
+  @@index([barcode])
+  @@index([deletedAt])
+}
+
+model ProductImage {
+  id            String    @id @default(uuid())
+  productId     String
+  url           String
+  alt           String?
+  sortOrder     Int       @default(0)
+  isPrimary     Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  // Relations
+  product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([sortOrder])
+}
+
+model ProductPrice {
+  id            String    @id @default(uuid())
+  productId     String
+  price         Float
+  compareAtPrice Float?
+  costPrice     Float?
+  minQuantity   Int       @default(1)
+  maxQuantity   Int?
+  effectiveFrom DateTime?
+  effectiveTo   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([minQuantity])
+}
+
+model ProductInventory {
+  id            String    @id @default(uuid())
+  productId     String
+  branchId      String
+  stock         Int       @default(0)
+  reserved      Int       @default(0)
+  available     Int       @default(0)
+  lowStockThreshold Int?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branch        Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, branchId])
+  @@index([productId])
+  @@index([branchId])
+}
